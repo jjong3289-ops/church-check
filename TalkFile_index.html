@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>교회 위치 기반 출석 체크</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f4f6f9;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .card {
+      background: #ffffff;
+      padding: 30px 24px;
+      border-radius: 16px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+      width: 100%;
+      max-width: 380px;
+      text-align: center;
+    }
+    h2 { margin: 0 0 8px; color: #1e293b; font-size: 22px; }
+    p.sub { margin: 0 0 24px; color: #64748b; font-size: 14px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 16px;
+      box-sizing: border-box;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+    button {
+      width: 100%;
+      padding: 14px;
+      background-color: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { background-color: #94a3b8; }
+    #status {
+      margin-top: 18px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #334155;
+      min-height: 40px;
+      word-break: keep-all;
+    }
+    .success { color: #059669; font-weight: 600; }
+    .error { color: #dc2626; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <h2>주일 출석 체크</h2>
+  <p class="sub">교회 반경 150m 이내에서만 출석됩니다.</p>
+  
+  <input type="text" id="userName" placeholder="이름 입력 (예: 홍길동)" />
+  <button id="checkBtn" onclick="checkAttendance()">위치 확인 및 출석하기</button>
+  
+  <div id="status"></div>
+</div>
+
+<script>
+  // ====== [설정 영역: 교회 정보에 맞게 수정하세요] ======
+  const CHURCH_LAT = 37.593056;  // 교회 위도
+  const CHURCH_LNG = 127.085556; // 교회 경도
+  const ALLOWED_RADIUS_M = 150;  // 허용 반경 (미터 단위)
+  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyGxtuFYieGbJO8nEeFJx1nA_kEspIYl0llN6LyPfWd_GoBXz3h7nQx4WclN3dNZvPX/exec";
+  // ===================================================
+
+  // 두 좌표 간 거리 계산 (하버사인 공식, 결과: 미터)
+  function getDistanceFromLatLonInM(lat1, lon1, lat2, lon2) {
+    const R = 6371000; // 지구 반지름 (m)
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c);
+  }
+
+  function checkAttendance() {
+    const nameInput = document.getElementById("userName").value.trim();
+    const statusEl = document.getElementById("status");
+    const btn = document.getElementById("checkBtn");
+
+    if (!nameInput) {
+      statusEl.innerHTML = '<span class="error">이름을 먼저 입력해 주세요.</span>';
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      statusEl.innerHTML = '<span class="error">이 브라우저는 위치 정보 기능을 지원하지 않습니다.</span>';
+      return;
+    }
+
+    btn.disabled = true;
+    statusEl.innerHTML = "현재 위치를 확인하는 중입니다...<br>(위치 권한 팝업이 뜨면 '허용'을 눌러주세요)";
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const userLat = position.coords.latitude;
+        const userLng = position.coords.longitude;
+        const distance = getDistanceFromLatLonInM(userLat, userLng, CHURCH_LAT, CHURCH_LNG);
+
+        if (distance <= ALLOWED_RADIUS_M) {
+          statusEl.innerHTML = `교회와의 거리: <b>${distance}m</b><br>출석 기록을 저장하는 중...`;
+          
+          try {
+            // GET 방식으로 전송하여 CORS 문제 없이 실제 저장 결과까지 확인
+            const queryUrl = `${SCRIPT_URL}?name=${encodeURIComponent(nameInput)}&distance=${distance}&status=${encodeURIComponent("정상 출석")}`;
+            const response = await fetch(queryUrl);
+            const result = await response.json();
+
+            if (result.result === "success") {
+              statusEl.innerHTML = `<span class="success">✅ ${nameInput}님, 출석이 완료되었습니다!</span><br>(거리: ${distance}m)`;
+              localStorage.setItem("lastUserName", nameInput); // 다음 접속 시 이름 자동 기억
+            } else {
+              throw new Error(result.message || "서버 저장 실패");
+            }
+          } catch (err) {
+            statusEl.innerHTML = `<span class="error">저장 중 오류가 발생했습니다.</span><br><small>(${err.message})</small>`;
+            btn.disabled = false;
+          }
+        } else {
+          statusEl.innerHTML = `<span class="error">❌ 출석 가능 반경을 벗어났습니다.</span><br>현재 교회와의 거리: 약 <b>${distance}m</b><br>(허용 반경: ${ALLOWED_RADIUS_M}m 이내)`;
+          btn.disabled = false;
+        }
+      },
+      (error) => {
+        btn.disabled = false;
+        if (error.code === error.PERMISSION_DENIED) {
+          statusEl.innerHTML = '<span class="error">위치 권한이 거부되었습니다.<br>브라우저 설정에서 위치 권한을 허용해 주세요.</span>';
+        } else {
+          statusEl.innerHTML = '<span class="error">위치 정보를 가져오지 못했습니다. GPS를 켜고 다시 시도해 주세요.</span>';
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  }
+
+  // 이전에 입력한 이름 자동 채우기
+  window.onload = () => {
+    const savedName = localStorage.getItem("lastUserName");
+    if (savedName) {
+      document.getElementById("userName").value = savedName;
+    }
+  };
+</script>
+
+</body>
+</html>
